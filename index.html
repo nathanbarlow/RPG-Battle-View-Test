@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Top-Down Camera with Vision Cone HUD</title>
+  <style>
+    body { margin: 0; overflow: hidden; background: #111; }
+    canvas { display: block; background: #222; cursor: none; }
+    #instructions {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      color: white;
+      font-family: sans-serif;
+      background: rgba(0,0,0,0.7);
+      padding: 20px;
+      border-radius: 10px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+<div id="instructions">Click to lock mouse and start</div>
+<canvas id="game"></canvas>
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+let keys = {};
+let pointerLocked = false;
+
+document.addEventListener("keydown", e => keys[e.key] = true);
+document.addEventListener("keyup", e => keys[e.key] = false);
+
+// Pointer lock
+const instructions = document.getElementById("instructions");
+
+canvas.addEventListener("click", () => {
+  canvas.requestPointerLock();
+});
+
+document.addEventListener("pointerlockchange", () => {
+  if (document.pointerLockElement === canvas) {
+    pointerLocked = true;
+    instructions.style.display = "none";
+  } else {
+    pointerLocked = false;
+    instructions.style.display = "block";
+  }
+});
+
+document.addEventListener("mousemove", e => {
+  if (pointerLocked) {
+    player.angle += e.movementX * 0.002;
+  }
+});
+
+const world = {
+  width: 2000,
+  height: 2000,
+  shapes: []
+};
+
+// Random shapes
+for (let i = 0; i < 30; i++) {
+  let type = Math.floor(Math.random() * 3);
+  world.shapes.push({
+    type,
+    x: Math.random() * world.width,
+    y: Math.random() * world.height,
+    size: 50 + Math.random() * 100
+  });
+}
+
+const player = {
+  x: world.width/2,
+  y: world.height/2,
+  angle: 0,
+  speed: 4
+};
+
+const screenOffset = {
+  x: canvas.width / 2,
+  y: canvas.height * 0.7
+};
+
+// --- ARROWS SETUP ---
+const arrows = [];
+const arrowSpeed = 8;
+
+// Shoot arrow on mouse click
+document.addEventListener("mousedown", e => {
+  if (pointerLocked) {
+    const arrowOffset = 20; // start at tip of player
+    arrows.push({
+      x: player.x + Math.sin(player.angle) * arrowOffset,
+      y: player.y - Math.cos(player.angle) * arrowOffset,
+      angle: player.angle,
+      size: 10
+    });
+  }
+});
+
+function update() {
+  // Player movement
+  if (keys["w"]) {
+    player.x += Math.sin(player.angle) * player.speed;
+    player.y -= Math.cos(player.angle) * player.speed;
+  }
+  if (keys["s"]) {
+    player.x -= Math.sin(player.angle) * player.speed;
+    player.y += Math.cos(player.angle) * player.speed;
+  }
+  if (keys["a"]) {
+    player.x -= Math.cos(player.angle) * player.speed;
+    player.y -= Math.sin(player.angle) * player.speed;
+  }
+  if (keys["d"]) {
+    player.x += Math.cos(player.angle) * player.speed;
+    player.y += Math.sin(player.angle) * player.speed;
+  }
+
+  // Move arrows
+  for (let i = arrows.length - 1; i >= 0; i--) {
+    const a = arrows[i];
+    a.x += Math.sin(a.angle) * arrowSpeed;
+    a.y -= Math.cos(a.angle) * arrowSpeed;
+
+    // Remove arrow if off-world
+    if (a.x < 0 || a.x > world.width || a.y < 0 || a.y > world.height) {
+      arrows.splice(i, 1);
+    }
+  }
+}
+
+function drawWorld() {
+  ctx.save();
+  ctx.translate(screenOffset.x, screenOffset.y);
+  ctx.rotate(-player.angle);
+  ctx.translate(-player.x, -player.y);
+
+  // Draw world shapes
+  ctx.fillStyle = "#888";
+  for (let s of world.shapes) {
+    if (s.type === 0) {
+      ctx.fillRect(s.x, s.y, s.size, s.size);
+    } else if (s.type === 1) {
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.size/2, 0, Math.PI*2);
+      ctx.fill();
+    } else {
+      ctx.fillRect(s.x, s.y, s.size, s.size/2);
+    }
+  }
+
+  // Draw arrows inside camera
+  ctx.fillStyle = "white";
+  for (let a of arrows) {
+    ctx.save();
+    ctx.translate(a.x, a.y);
+    ctx.rotate(a.angle);
+    ctx.beginPath();
+    ctx.moveTo(0, -10);    // tip
+    ctx.lineTo(2, 0);      // right base
+    ctx.lineTo(-2, 0);     // left base
+    ctx.fillStyle = "yellow";
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Draw player
+  ctx.translate(player.x, player.y);
+  ctx.rotate(player.angle);
+  ctx.fillStyle = "yellow";
+  ctx.beginPath();
+  ctx.moveTo(0, -20);
+  ctx.lineTo(10, 10);
+  ctx.lineTo(-10, 10);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawVisionMask() {
+  ctx.save();
+
+  // Define trapezoid vision area
+  ctx.beginPath();
+  ctx.moveTo(0, 0);                     // top left
+  ctx.lineTo(canvas.width, 0);          // top right
+  ctx.lineTo(canvas.width * 0.8, canvas.height); // bottom right
+  ctx.lineTo(canvas.width * 0.2, canvas.height); // bottom left
+  ctx.closePath();
+
+  // Clip world inside trapezoid
+  ctx.clip();
+
+  drawWorld();
+  ctx.restore();
+
+  // Dark overlay outside trapezoid
+  ctx.fillStyle = "rgba(0, 0, 0, 0.8)";
+
+  ctx.beginPath();
+  ctx.rect(0, 0, canvas.width, canvas.height); // full canvas
+  ctx.moveTo(0, 0);
+  ctx.lineTo(canvas.width, 0);
+  ctx.lineTo(canvas.width * 0.8, canvas.height);
+  ctx.lineTo(canvas.width * 0.2, canvas.height);
+  ctx.closePath();
+  ctx.fill("evenodd");
+}
+
+function drawHUD() {
+  const x = 20, y = canvas.height - 120, w = 150, h = 20, gap = 10;
+
+  ctx.font = "16px serif";
+  ctx.fillStyle = "white";
+
+  // Health
+  ctx.fillText("H", x - 15, y + h - 4);
+  ctx.fillStyle = "red";
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = "brown";
+  ctx.strokeRect(x, y, w, h);
+
+  // Mana
+  ctx.fillStyle = "white";
+  ctx.fillText("M", x - 15, y + h + gap + h - 4);
+  ctx.fillStyle = "blue";
+  ctx.fillRect(x, y + h + gap, w * 0.2, h);
+  ctx.strokeStyle = "brown";
+  ctx.strokeRect(x, y + h + gap, w, h);
+
+  // Energy/Stamina
+  ctx.fillStyle = "white";
+  ctx.fillText("E", x - 15, y + (h+gap)*2 + h - 4);
+  ctx.fillStyle = "green";
+  ctx.fillRect(x, y + (h+gap)*2, w * 0.6, h);
+  ctx.strokeStyle = "brown";
+  ctx.strokeRect(x, y + (h+gap)*2, w, h);
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  drawVisionMask();
+  drawHUD();
+}
+
+function gameLoop() {
+  update();
+  draw();
+  requestAnimationFrame(gameLoop);
+}
+gameLoop();
+
+</script>
+</body>
+</html>
